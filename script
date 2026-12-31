@@ -912,6 +912,7 @@ addFeature(pgMove, "TP au clic (Ctrl + clic gauche)", "clicktp")
 addFeature(pgMove, "Fly (WASD / Espace / Shift)", "fly")
 addSlider(pgMove, "Vitesse du fly", "FlySpeed", 10, 200, 1)
 addFeature(pgMove, "WalkSpeed", "speed")
+addFeature(pgMove, "Noclip", "noclip")
 addSlider(pgMove, "Valeur du WalkSpeed", "WalkSpeed", 16, 200, 1)
 
 -- Onglet Combat
