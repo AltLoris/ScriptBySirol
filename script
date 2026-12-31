@@ -115,7 +115,7 @@ local function bindIsDown(b)
     return UserInputService:IsMouseButtonPressed(b.code)
 end
 
-local state = { clicktp = false, fly = false, speed = false,
+local state = { clicktp = false, fly = false, speed = false, noclip = false,
     esp = false, aim = false, antiafk = false }
 local actions = {}
 local refreshers = {}
