@@ -505,15 +505,12 @@ end
 -- Potato mode (best-effort graphics reduction, no offsets involved)
 --------------------------------------------------------------------
 local potatoSaved
-local potatoLightingConns = {}
 
 actions.potato = function(on)
     if on then
         potatoSaved = {
-            quality = pcall(function() return UserSettings():GetService("UserGameSettings").SavedQualityLevel end),
             globalShadows = Lighting.GlobalShadows,
             terrainDecoration = Workspace.Terrain and Workspace.Terrain.Decoration,
-            streaming = Workspace.StreamingEnabled,
             fog = Lighting.FogEnd,
         }
         pcall(function()
@@ -636,7 +633,7 @@ local titleBar = make("Frame", {
     BorderSizePixel = 0,
 }, main)
 corner(titleBar, 16)
-make("Frame", { -- squares off the bottom corners of the title bar
+make("Frame", {
     Size = UDim2.new(1, 0, 0, 16),
     Position = UDim2.new(0, 0, 1, -16),
     BackgroundColor3 = C.bar,
@@ -778,12 +775,30 @@ local function selectTab(name)
     end
 end
 
+-- Tab icons: emoji glyph shown before the tab name (see reply for why emoji, not image assets)
+local TAB_ICONS = {
+    Movement = "walk",
+    Combat = "sword",
+    Visuals = "eye",
+    Players = "users",
+    Misc = "wrench",
+    Account = "person",
+    Settings = "gear",
+    ["Save/Load"] = "disk",
+}
+
+local ICON_GLYPH = {
+    walk = "🏃", sword = "⚔", eye = "👁", users = "👥",
+    wrench = "🔧", person = "👤", gear = "⚙", disk = "💾",
+}
+
 local function addTab(name)
     tabCount += 1
+    local glyph = ICON_GLYPH[TAB_ICONS[name]] or "•"
     local btn = make("TextButton", {
         Size = UDim2.new(1, 0, 0, 36),
         BackgroundColor3 = C.card,
-        Text = "   " .. name,
+        Text = "  " .. glyph .. "  " .. name,
         Font = Enum.Font.GothamMedium,
         TextSize = 14,
         TextColor3 = C.dim,
@@ -834,7 +849,7 @@ local function addSection(page, text)
     }, page)
 end
 
--- Card wrapper with a colored accent strip on the left, like the screenshot's panels
+-- Card wrapper with a colored accent strip on the left, like the reference screenshot's panels
 local function addCard(page, height)
     local card = make("Frame", {
         Size = UDim2.new(1, -6, 0, height),
@@ -1365,17 +1380,22 @@ for i, preset in ipairs(ACCENT_PRESETS) do
 end
 
 addSection(pgSettings, "Reset")
-addButton(pgSettings, "Reset settings to default", function()
+addButton(pgSettings, "Reset everything to default", function()
+    -- Turn off every active feature first so cleanup (connections, physics, etc.) runs properly
+    for name, v in pairs(state) do
+        if v then setFeature(name, false) end
+    end
     for k, v in pairs(DEFAULT_CONFIG) do CONFIG[k] = v end
     binds = {}
     for k, v in pairs(DEFAULT_BINDS) do binds[k] = v end
     applyAccent(DEFAULT_ACCENT)
+    for _, refresh in pairs(refreshers) do refresh() end
     for _, render in pairs(sliderRefreshers) do render() end
     for _, refresh in pairs(bindRefreshers) do refresh() end
     tween(main, { Size = UDim2.fromOffset(CONFIG.WindowW, CONFIG.WindowH),
         BackgroundTransparency = CONFIG.PanelOpacity }, 0.2)
     statusLabel.Text = bindText(binds.menu) .. " : show / hide the menu"
-    setStatus("Settings reset to default (save files untouched)")
+    setStatus("Everything reset to default (save files untouched)")
 end)
 addButton(pgSettings, "Reset window position", function()
     tween(main, { Position = UDim2.new(0.5, -CONFIG.WindowW / 2, 0.5, -CONFIG.WindowH / 2) }, 0.2)
@@ -1510,7 +1530,7 @@ local nameBox = make("TextBox", {
 corner(nameBox, 8)
 make("UIPadding", { PaddingLeft = UDim.new(0, 8) }, nameBox)
 
-local saveListFrame -- forward declared, refreshed below
+local saveListFrame
 local function refreshSaveList()
     for _, c in ipairs(saveListFrame:GetChildren()) do
         if not c:IsA("UIListLayout") then c:Destroy() end
