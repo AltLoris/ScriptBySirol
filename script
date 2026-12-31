@@ -6,9 +6,11 @@ local CoreGui = game:GetService("CoreGui")
 local Workspace = game:GetService("Workspace")
 local VirtualUser = game:GetService("VirtualUser")
 local HttpService = game:GetService("HttpService")
+local Lighting = game:GetService("Lighting")
 
 local player = Players.LocalPlayer
 local mouse = player:GetMouse()
+local SESSION_START = os.clock()
 
 -- Unload previous instance if the script is re-run
 pcall(function()
@@ -16,16 +18,17 @@ pcall(function()
     if g.HE_Unload then g.HE_Unload() end
 end)
 
-local SAVE_PATH = "HackingEverything_Config.json"
+local CONFIG_PATH = "HackingEverything_Config.json"
+local SAVES_PATH = "HackingEverything_Saves.json"
 
-local CONFIG = {
+local DEFAULT_CONFIG = {
     WalkSpeed = 50,
     FlySpeed = 60,
     TpHeight = Vector3.new(0, 3, 0),
-    AimMode = "Hold",      -- "Hold" = hold a key, "Always" = always active
-    AimFov = 150,          -- radius in pixels
-    AimSmooth = 0.25,      -- 0.05 = very smooth, 1 = instant (uncalibrated)
-    AimPart = "Head",      -- "Head" or "HumanoidRootPart"
+    AimMode = "Hold",
+    AimFov = 150,
+    AimSmooth = 0.25,
+    AimPart = "Head",
     AimTeamCheck = true,
     AimWallCheck = true,
     AimShowFov = true,
@@ -33,10 +36,20 @@ local CONFIG = {
     EspInfo = true,
     EspTeamCheck = false,
     WindowW = 580,
-    WindowH = 420,
-    PanelOpacity = 0,      -- 0 = opaque, 0.5 = half transparent
-    AnimSpeed = 1,         -- 0.5 = slower, 2 = faster
+    WindowH = 440,
+    PanelOpacity = 0,
+    AnimSpeed = 1,
 }
+
+local DEFAULT_BINDS = {
+    menu = { kind = "Key", code = Enum.KeyCode.RightShift },
+    aimhold = { kind = "Mouse", code = Enum.UserInputType.MouseButton2 },
+}
+
+local DEFAULT_ACCENT = Color3.fromRGB(130, 90, 255)
+
+local CONFIG = {}
+for k, v in pairs(DEFAULT_CONFIG) do CONFIG[k] = v end
 
 local ACCENT_PRESETS = {
     { name = "Violet", color = Color3.fromRGB(130, 90, 255) },
@@ -48,23 +61,23 @@ local ACCENT_PRESETS = {
 }
 
 -- Keybinds: { kind = "Key" | "Mouse", code = Enum }, nil = no key
-local binds = {
-    menu = { kind = "Key", code = Enum.KeyCode.RightShift },
-    aimhold = { kind = "Mouse", code = Enum.UserInputType.MouseButton2 },
-}
+local binds = {}
+for k, v in pairs(DEFAULT_BINDS) do binds[k] = v end
 
 local C = {
-    bg = Color3.fromRGB(16, 16, 24),
-    bar = Color3.fromRGB(24, 24, 36),
-    row = Color3.fromRGB(30, 30, 44),
-    rowHover = Color3.fromRGB(42, 42, 62),
-    accent = ACCENT_PRESETS[1].color,
+    bg = Color3.fromRGB(14, 15, 20),
+    bar = Color3.fromRGB(20, 21, 28),
+    card = Color3.fromRGB(24, 25, 34),
+    row = Color3.fromRGB(28, 29, 40),
+    rowHover = Color3.fromRGB(38, 39, 54),
+    accent = DEFAULT_ACCENT,
     accentDark = Color3.fromRGB(95, 65, 200),
     blue = Color3.fromRGB(70, 170, 255),
-    off = Color3.fromRGB(62, 62, 84),
+    off = Color3.fromRGB(58, 58, 78),
     text = Color3.fromRGB(240, 240, 250),
     dim = Color3.fromRGB(150, 150, 175),
     red = Color3.fromRGB(210, 70, 85),
+    green = Color3.fromRGB(80, 210, 140),
 }
 
 local connections = {}
@@ -101,7 +114,7 @@ local function make(class, props, parent)
 end
 
 local function corner(obj, r)
-    return make("UICorner", { CornerRadius = UDim.new(0, r or 8) }, obj)
+    return make("UICorner", { CornerRadius = UDim.new(0, r or 10) }, obj)
 end
 
 -- Press animation: slight scale-down on click, bounce back on release
@@ -165,7 +178,7 @@ local function deserializeBind(t)
 end
 
 local state = { clicktp = false, fly = false, speed = false, noclip = false,
-    infinitejump = false, esp = false, aim = false, antiafk = false }
+    infinitejump = false, esp = false, aim = false, antiafk = false, potato = false }
 local actions = {}
 local refreshers = {}
 local bindRefreshers = {}
@@ -243,7 +256,7 @@ end
 -- Noclip
 --------------------------------------------------------------------
 local noclipConn
-local noclipOrig = {} -- parts whose collision I disabled
+local noclipOrig = {}
 
 actions.noclip = function(on)
     if noclipConn then
@@ -270,7 +283,7 @@ actions.noclip = function(on)
 end
 
 --------------------------------------------------------------------
--- Infinite jump (public UserInputService.JumpRequest technique)
+-- Infinite jump
 --------------------------------------------------------------------
 local infJumpConn
 
@@ -410,7 +423,7 @@ actions.esp = function(on)
 end
 
 --------------------------------------------------------------------
--- Aimlock ("Hold" mode: hold a key / "Always" mode: always active)
+-- Aimlock
 --------------------------------------------------------------------
 local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -489,6 +502,56 @@ actions.antiafk = function(on)
 end
 
 --------------------------------------------------------------------
+-- Potato mode (best-effort graphics reduction, no offsets involved)
+--------------------------------------------------------------------
+local potatoSaved
+local potatoLightingConns = {}
+
+actions.potato = function(on)
+    if on then
+        potatoSaved = {
+            quality = pcall(function() return UserSettings():GetService("UserGameSettings").SavedQualityLevel end),
+            globalShadows = Lighting.GlobalShadows,
+            terrainDecoration = Workspace.Terrain and Workspace.Terrain.Decoration,
+            streaming = Workspace.StreamingEnabled,
+            fog = Lighting.FogEnd,
+        }
+        pcall(function()
+            UserSettings():GetService("UserGameSettings").SavedQualityLevel = Enum.SavedQualitySetting.QualityLevel1
+        end)
+        Lighting.GlobalShadows = false
+        if Workspace.Terrain then Workspace.Terrain.Decoration = false end
+        Lighting.FogEnd = 1e9
+
+        for _, inst in ipairs(Lighting:GetChildren()) do
+            if inst:IsA("BloomEffect") or inst:IsA("SunRaysEffect") or inst:IsA("DepthOfFieldEffect")
+                or inst:IsA("ColorCorrectionEffect") or inst:IsA("BlurEffect") then
+                inst.Enabled = false
+            end
+        end
+        setStatus("Potato mode on: quality, shadows and effects reduced")
+    else
+        if potatoSaved then
+            pcall(function()
+                UserSettings():GetService("UserGameSettings").SavedQualityLevel = Enum.SavedQualitySetting.Automatic
+            end)
+            Lighting.GlobalShadows = potatoSaved.globalShadows
+            if Workspace.Terrain and potatoSaved.terrainDecoration ~= nil then
+                Workspace.Terrain.Decoration = potatoSaved.terrainDecoration
+            end
+            Lighting.FogEnd = potatoSaved.fog
+            for _, inst in ipairs(Lighting:GetChildren()) do
+                if inst:IsA("BloomEffect") or inst:IsA("SunRaysEffect") or inst:IsA("DepthOfFieldEffect")
+                    or inst:IsA("ColorCorrectionEffect") or inst:IsA("BlurEffect") then
+                    inst.Enabled = true
+                end
+            end
+        end
+        setStatus("Potato mode off: graphics restored")
+    end
+end
+
+--------------------------------------------------------------------
 -- Feature management
 --------------------------------------------------------------------
 local function setFeature(name, value)
@@ -526,7 +589,6 @@ espRoot = Instance.new("Folder")
 espRoot.Name = "HE_ESP"
 espRoot.Parent = container or Workspace.CurrentCamera
 
--- Aimlock FOV circle
 fovFrame = make("Frame", {
     Size = UDim2.fromOffset(300, 300),
     AnchorPoint = Vector2.new(0.5, 0.5),
@@ -546,7 +608,7 @@ local main = make("CanvasGroup", {
     BorderSizePixel = 0,
     GroupTransparency = 1,
 }, gui)
-corner(main, 14)
+corner(main, 16)
 
 local stroke = make("UIStroke", { Thickness = 2, Color = Color3.new(1, 1, 1) }, main)
 local grad = make("UIGradient", {
@@ -567,28 +629,46 @@ track(RunService.Heartbeat:Connect(function()
     grad.Rotation = (os.clock() * 60) % 360
 end))
 
--- Title bar
+-- Title bar, card-style like a header
 local titleBar = make("Frame", {
-    Size = UDim2.new(1, 0, 0, 44),
+    Size = UDim2.new(1, 0, 0, 48),
     BackgroundColor3 = C.bar,
     BorderSizePixel = 0,
 }, main)
+corner(titleBar, 16)
+make("Frame", { -- squares off the bottom corners of the title bar
+    Size = UDim2.new(1, 0, 0, 16),
+    Position = UDim2.new(0, 0, 1, -16),
+    BackgroundColor3 = C.bar,
+    BorderSizePixel = 0,
+}, titleBar)
+
+local moonIcon = make("TextLabel", {
+    Size = UDim2.fromOffset(26, 26),
+    Position = UDim2.fromOffset(14, 11),
+    BackgroundColor3 = C.accent,
+    Text = "H",
+    Font = Enum.Font.GothamBlack,
+    TextSize = 14,
+    TextColor3 = C.text,
+}, titleBar)
+corner(moonIcon, 8)
+table.insert(accentRefreshers, function() moonIcon.BackgroundColor3 = C.accent end)
 
 make("TextLabel", {
-    Size = UDim2.new(1, -60, 1, 0),
-    Position = UDim2.fromOffset(16, 0),
+    Size = UDim2.new(1, -120, 1, 0),
+    Position = UDim2.fromOffset(50, 0),
     BackgroundTransparency = 1,
     Text = "HACKING EVERYTHING",
     Font = Enum.Font.GothamBlack,
-    TextSize = 16,
+    TextSize = 15,
     TextColor3 = C.text,
     TextXAlignment = Enum.TextXAlignment.Left,
 }, titleBar)
 
--- Small pulsing glow dot next to the title, purely decorative
 local glowDot = make("Frame", {
     Size = UDim2.fromOffset(8, 8),
-    Position = UDim2.new(1, -52, 0.5, -4),
+    Position = UDim2.new(1, -56, 0.5, -4),
     BackgroundColor3 = C.accent,
 }, titleBar)
 corner(glowDot, 4)
@@ -600,7 +680,7 @@ end))
 
 local closeBtn = make("TextButton", {
     Size = UDim2.fromOffset(28, 28),
-    Position = UDim2.new(1, -38, 0, 8),
+    Position = UDim2.new(1, -40, 0, 10),
     BackgroundColor3 = C.off,
     Text = "X",
     Font = Enum.Font.GothamBold,
@@ -613,7 +693,6 @@ addPressAnim(closeBtn)
 closeBtn.MouseEnter:Connect(function() tween(closeBtn, { BackgroundColor3 = C.red }, 0.12) end)
 closeBtn.MouseLeave:Connect(function() tween(closeBtn, { BackgroundColor3 = C.off }, 0.12) end)
 
--- Status bar
 local statusLabel = make("TextLabel", {
     Size = UDim2.new(1, -24, 0, 22),
     Position = UDim2.new(0, 12, 1, -26),
@@ -630,7 +709,6 @@ setStatus = function(text)
     statusLabel.TextColor3 = C.accent
     tween(statusLabel, { TextColor3 = C.dim }, 1.8)
 end
-table.insert(accentRefreshers, function() end) -- status color is transient, no persistent ref needed
 
 -- Window dragging
 local dragging, dragStart, startPos
@@ -659,16 +737,16 @@ end))
 
 -- Sidebar and pages
 local sidebar = make("Frame", {
-    Size = UDim2.new(0, 140, 1, -78),
-    Position = UDim2.fromOffset(0, 52),
+    Size = UDim2.new(0, 150, 1, -84),
+    Position = UDim2.fromOffset(0, 56),
     BackgroundTransparency = 1,
 }, main)
 make("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, sidebar)
 make("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 6) }, sidebar)
 
 local pageHolder = make("Frame", {
-    Size = UDim2.new(1, -158, 1, -84),
-    Position = UDim2.fromOffset(148, 52),
+    Size = UDim2.new(1, -168, 1, -90),
+    Position = UDim2.fromOffset(158, 56),
     BackgroundTransparency = 1,
     ClipsDescendants = true,
 }, main)
@@ -687,7 +765,7 @@ local function selectTab(name)
     for n, pg in pairs(pages) do
         local active = n == name
         tween(tabButtons[n], {
-            BackgroundColor3 = active and C.accent or C.row,
+            BackgroundColor3 = active and C.accent or C.card,
             TextColor3 = active and C.text or C.dim,
         }, 0.15)
         if active then
@@ -704,7 +782,7 @@ local function addTab(name)
     tabCount += 1
     local btn = make("TextButton", {
         Size = UDim2.new(1, 0, 0, 36),
-        BackgroundColor3 = C.row,
+        BackgroundColor3 = C.card,
         Text = "   " .. name,
         Font = Enum.Font.GothamMedium,
         TextSize = 14,
@@ -713,7 +791,7 @@ local function addTab(name)
         AutoButtonColor = false,
         LayoutOrder = tabCount,
     }, sidebar)
-    corner(btn, 8)
+    corner(btn, 10)
     addPressAnim(btn)
     table.insert(accentRefreshers, function()
         if currentTab == name then btn.BackgroundColor3 = C.accent end
@@ -737,7 +815,7 @@ local function addTab(name)
         if currentTab ~= name then tween(btn, { BackgroundColor3 = C.rowHover }, 0.12) end
     end)
     btn.MouseLeave:Connect(function()
-        if currentTab ~= name then tween(btn, { BackgroundColor3 = C.row }, 0.12) end
+        if currentTab ~= name then tween(btn, { BackgroundColor3 = C.card }, 0.12) end
     end)
     btn.MouseButton1Click:Connect(function() selectTab(name) end)
     return pg
@@ -756,7 +834,25 @@ local function addSection(page, text)
     }, page)
 end
 
--- Keybind button: click, then press a key (Escape = clear)
+-- Card wrapper with a colored accent strip on the left, like the screenshot's panels
+local function addCard(page, height)
+    local card = make("Frame", {
+        Size = UDim2.new(1, -6, 0, height),
+        BackgroundColor3 = C.card,
+        BorderSizePixel = 0,
+        LayoutOrder = nextOrder(page),
+    }, page)
+    corner(card, 12)
+    local strip = make("Frame", {
+        Size = UDim2.new(0, 4, 1, -16),
+        Position = UDim2.fromOffset(0, 8),
+        BackgroundColor3 = C.accent,
+    }, card)
+    corner(strip, 2)
+    table.insert(accentRefreshers, function() strip.BackgroundColor3 = C.accent end)
+    return card
+end
+
 local function makeBindButton(parent, name, position)
     local b = make("TextButton", {
         Size = UDim2.fromOffset(70, 22),
@@ -795,15 +891,15 @@ end
 
 local function addSwitch(page, text, get, set, bindName)
     local row = make("Frame", {
-        Size = UDim2.new(1, -6, 0, 38),
+        Size = UDim2.new(1, -6, 0, 40),
         BackgroundColor3 = C.row,
         BorderSizePixel = 0,
         LayoutOrder = nextOrder(page),
     }, page)
-    corner(row, 8)
+    corner(row, 10)
     make("TextLabel", {
         Size = UDim2.new(1, bindName and -160 or -80, 1, 0),
-        Position = UDim2.fromOffset(12, 0),
+        Position = UDim2.fromOffset(14, 0),
         BackgroundTransparency = 1,
         Text = text,
         Font = Enum.Font.GothamMedium,
@@ -817,7 +913,7 @@ local function addSwitch(page, text, get, set, bindName)
     end
     local trackBtn = make("TextButton", {
         Size = UDim2.fromOffset(44, 22),
-        Position = UDim2.new(1, -56, 0.5, -11),
+        Position = UDim2.new(1, -58, 0.5, -11),
         BackgroundColor3 = C.off,
         Text = "",
         AutoButtonColor = false,
@@ -856,18 +952,17 @@ local function addOption(page, text, key)
     addSwitch(page, text, function() return CONFIG[key] end, function(v) CONFIG[key] = v end)
 end
 
--- Row with only a keybind button (for a key without a toggle)
 local function addBindRow(page, text, bindName)
     local row = make("Frame", {
-        Size = UDim2.new(1, -6, 0, 38),
+        Size = UDim2.new(1, -6, 0, 40),
         BackgroundColor3 = C.row,
         BorderSizePixel = 0,
         LayoutOrder = nextOrder(page),
     }, page)
-    corner(row, 8)
+    corner(row, 10)
     make("TextLabel", {
         Size = UDim2.new(1, -100, 1, 0),
-        Position = UDim2.fromOffset(12, 0),
+        Position = UDim2.fromOffset(14, 0),
         BackgroundTransparency = 1,
         Text = text,
         Font = Enum.Font.GothamMedium,
@@ -881,7 +976,7 @@ end
 
 local function addButton(page, text, callback, bindName)
     local row = make("Frame", {
-        Size = UDim2.new(1, -6, 0, 36),
+        Size = UDim2.new(1, -6, 0, 38),
         BackgroundTransparency = 1,
         LayoutOrder = nextOrder(page),
     }, page)
@@ -894,34 +989,34 @@ local function addButton(page, text, callback, bindName)
         TextColor3 = C.text,
         AutoButtonColor = false,
     }, row)
-    corner(btn, 8)
+    corner(btn, 10)
     addPressAnim(btn)
     btn.MouseEnter:Connect(function() tween(btn, { BackgroundColor3 = C.accentDark }, 0.12) end)
     btn.MouseLeave:Connect(function() tween(btn, { BackgroundColor3 = C.row }, 0.12) end)
     btn.MouseButton1Click:Connect(callback)
     if bindName then
         local holder = make("Frame", {
-            Size = UDim2.fromOffset(78, 36),
+            Size = UDim2.fromOffset(78, 38),
             Position = UDim2.new(1, -78, 0, 0),
             BackgroundColor3 = C.row,
         }, row)
-        corner(holder, 8)
-        makeBindButton(holder, bindName, UDim2.fromOffset(4, 7))
+        corner(holder, 10)
+        makeBindButton(holder, bindName, UDim2.fromOffset(4, 8))
     end
     return btn
 end
 
 local function addSlider(page, text, key, min, max, step, onChange)
     local row = make("Frame", {
-        Size = UDim2.new(1, -6, 0, 52),
+        Size = UDim2.new(1, -6, 0, 54),
         BackgroundColor3 = C.row,
         BorderSizePixel = 0,
         LayoutOrder = nextOrder(page),
     }, page)
-    corner(row, 8)
+    corner(row, 10)
     make("TextLabel", {
         Size = UDim2.new(1, -90, 0, 24),
-        Position = UDim2.fromOffset(12, 4),
+        Position = UDim2.fromOffset(14, 4),
         BackgroundTransparency = 1,
         Text = text,
         Font = Enum.Font.GothamMedium,
@@ -940,8 +1035,8 @@ local function addSlider(page, text, key, min, max, step, onChange)
     }, row)
     table.insert(accentRefreshers, function() valueLabel.TextColor3 = C.accent end)
     local hit = make("TextButton", {
-        Size = UDim2.new(1, -24, 0, 20),
-        Position = UDim2.fromOffset(12, 28),
+        Size = UDim2.new(1, -28, 0, 20),
+        Position = UDim2.fromOffset(14, 30),
         BackgroundTransparency = 1,
         Text = "",
         AutoButtonColor = false,
@@ -1004,6 +1099,13 @@ local function addSlider(page, text, key, min, max, step, onChange)
     end))
     render()
     sliderRefreshers[key] = render
+end
+
+local function applyAccent(color)
+    C.accent = color
+    for _, fn in ipairs(accentRefreshers) do
+        pcall(fn)
+    end
 end
 
 local unload -- defined further down
@@ -1124,11 +1226,102 @@ refreshPlayers()
 local pgMisc = addTab("Misc")
 addSection(pgMisc, "Utilities")
 addFeature(pgMisc, "Anti-AFK", "antiafk")
+addFeature(pgMisc, "Potato mode (more FPS)", "potato")
 addBindRow(pgMisc, "Menu key (show / hide)", "menu")
 addButton(pgMisc, "Unload script", function() unload() end)
 
 --------------------------------------------------------------------
--- Settings tab (window + colors + animations)
+-- Account tab (inspired by the reference screenshot)
+--------------------------------------------------------------------
+local pgAccount = addTab("Account")
+local profileCard = addCard(pgAccount, 92)
+local avatarFrame = make("Frame", {
+    Size = UDim2.fromOffset(64, 64),
+    Position = UDim2.fromOffset(16, 14),
+    BackgroundColor3 = C.row,
+    ClipsDescendants = true,
+}, profileCard)
+corner(avatarFrame, 32)
+local avatarImg = make("ImageLabel", {
+    Size = UDim2.fromScale(1, 1),
+    BackgroundTransparency = 1,
+    Image = "",
+}, avatarFrame)
+pcall(function()
+    local content = Players:GetUserThumbnailAsync(player.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
+    avatarImg.Image = content
+end)
+
+make("TextLabel", {
+    Size = UDim2.new(1, -96, 0, 24),
+    Position = UDim2.fromOffset(92, 16),
+    BackgroundTransparency = 1,
+    Text = "Hello, " .. player.Name,
+    Font = Enum.Font.GothamBold,
+    TextSize = 16,
+    TextColor3 = C.text,
+    TextXAlignment = Enum.TextXAlignment.Left,
+}, profileCard)
+make("TextLabel", {
+    Size = UDim2.new(1, -96, 0, 20),
+    Position = UDim2.fromOffset(92, 42),
+    BackgroundTransparency = 1,
+    Text = player.DisplayName .. " - Hacking Everything",
+    Font = Enum.Font.Gotham,
+    TextSize = 13,
+    TextColor3 = C.dim,
+    TextXAlignment = Enum.TextXAlignment.Left,
+}, profileCard)
+make("TextLabel", {
+    Size = UDim2.new(1, -96, 0, 18),
+    Position = UDim2.fromOffset(92, 64),
+    BackgroundTransparency = 1,
+    Text = "UserId: " .. tostring(player.UserId),
+    Font = Enum.Font.Gotham,
+    TextSize = 12,
+    TextColor3 = C.dim,
+    TextXAlignment = Enum.TextXAlignment.Left,
+}, profileCard)
+
+addSection(pgAccount, "Session")
+local infoCard = addCard(pgAccount, 150)
+local function infoLine(text, order, y)
+    make("TextLabel", {
+        Size = UDim2.new(1, -24, 0, 22),
+        Position = UDim2.fromOffset(16, y),
+        BackgroundTransparency = 1,
+        Text = text,
+        Font = Enum.Font.GothamMedium,
+        TextSize = 13,
+        TextColor3 = C.text,
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, infoCard)
+end
+local accAgeOk, accAge = pcall(function() return player.AccountAge end)
+infoLine("Account age: " .. (accAgeOk and (tostring(accAge) .. " days") or "unknown"), 1, 12)
+infoLine("Current game: " .. game.Name, 2, 38)
+infoLine("Players in server: " .. tostring(#Players:GetPlayers()), 3, 64)
+
+local sessionLabel = make("TextLabel", {
+    Size = UDim2.new(1, -24, 0, 22),
+    Position = UDim2.fromOffset(16, 90),
+    BackgroundTransparency = 1,
+    Text = "Script running for: 0s",
+    Font = Enum.Font.GothamBold,
+    TextSize = 13,
+    TextColor3 = C.accent,
+    TextXAlignment = Enum.TextXAlignment.Left,
+}, infoCard)
+table.insert(accentRefreshers, function() sessionLabel.TextColor3 = C.accent end)
+
+track(RunService.Heartbeat:Connect(function()
+    local elapsed = math.floor(os.clock() - SESSION_START)
+    local h, m, s = math.floor(elapsed / 3600), math.floor(elapsed / 60) % 60, elapsed % 60
+    sessionLabel.Text = string.format("Script running for: %02d:%02d:%02d", h, m, s)
+end))
+
+--------------------------------------------------------------------
+-- Settings tab (window + colors + animations + reset)
 --------------------------------------------------------------------
 local pgSettings = addTab("Settings")
 addSection(pgSettings, "Window")
@@ -1155,14 +1348,6 @@ make("UIListLayout", {
     SortOrder = Enum.SortOrder.LayoutOrder,
 }, swatchRow)
 
-local function applyAccent(color)
-    C.accent = color
-    for _, fn in ipairs(accentRefreshers) do
-        local ok = pcall(fn)
-        if not ok then end -- a stale UI reference is skipped, nothing else depends on it
-    end
-end
-
 for i, preset in ipairs(ACCENT_PRESETS) do
     local sw = make("TextButton", {
         Size = UDim2.fromOffset(36, 36),
@@ -1180,12 +1365,24 @@ for i, preset in ipairs(ACCENT_PRESETS) do
 end
 
 addSection(pgSettings, "Reset")
+addButton(pgSettings, "Reset settings to default", function()
+    for k, v in pairs(DEFAULT_CONFIG) do CONFIG[k] = v end
+    binds = {}
+    for k, v in pairs(DEFAULT_BINDS) do binds[k] = v end
+    applyAccent(DEFAULT_ACCENT)
+    for _, render in pairs(sliderRefreshers) do render() end
+    for _, refresh in pairs(bindRefreshers) do refresh() end
+    tween(main, { Size = UDim2.fromOffset(CONFIG.WindowW, CONFIG.WindowH),
+        BackgroundTransparency = CONFIG.PanelOpacity }, 0.2)
+    statusLabel.Text = bindText(binds.menu) .. " : show / hide the menu"
+    setStatus("Settings reset to default (save files untouched)")
+end)
 addButton(pgSettings, "Reset window position", function()
     tween(main, { Position = UDim2.new(0.5, -CONFIG.WindowW / 2, 0.5, -CONFIG.WindowH / 2) }, 0.2)
 end)
 
 --------------------------------------------------------------------
--- Save / Load tab
+-- Save / Load tab (multiple named saves)
 --------------------------------------------------------------------
 local function hasFileSupport()
     return writefile ~= nil and readfile ~= nil and isfile ~= nil
@@ -1223,6 +1420,7 @@ local function buildSaveData()
             infinitejump = serializeBind(binds.infinitejump),
             esp = serializeBind(binds.esp),
             antiafk = serializeBind(binds.antiafk),
+            potato = serializeBind(binds.potato),
             tpplayer = serializeBind(binds.tpplayer),
         },
         toggles = {
@@ -1234,6 +1432,7 @@ local function buildSaveData()
             esp = state.esp,
             aim = state.aim,
             antiafk = state.antiafk,
+            potato = state.potato,
         },
     }
 end
@@ -1266,12 +1465,22 @@ local function applySaveData(data)
         BackgroundTransparency = CONFIG.PanelOpacity }, 0.2)
 end
 
+local function loadAllSaves()
+    if not hasFileSupport() or not isfile(SAVES_PATH) then return {} end
+    local ok, result = pcall(function() return HttpService:JSONDecode(readfile(SAVES_PATH)) end)
+    return ok and result or {}
+end
+
+local function writeAllSaves(saves)
+    pcall(function() writefile(SAVES_PATH, HttpService:JSONEncode(saves)) end)
+end
+
 local pgSave = addTab("Save/Load")
-addSection(pgSave, "Configuration file")
+addSection(pgSave, "New save")
 local fileStatus = make("TextLabel", {
-    Size = UDim2.new(1, -6, 0, 20),
+    Size = UDim2.new(1, -6, 0, 18),
     BackgroundTransparency = 1,
-    Text = hasFileSupport() and ("File: " .. SAVE_PATH) or "This executor does not support file read/write.",
+    Text = hasFileSupport() and "File read/write supported" or "This executor does not support file read/write.",
     Font = Enum.Font.Gotham,
     TextSize = 12,
     TextColor3 = C.dim,
@@ -1279,58 +1488,136 @@ local fileStatus = make("TextLabel", {
     LayoutOrder = nextOrder(pgSave),
 }, pgSave)
 
-addButton(pgSave, "Save current config", function()
+local nameRow = make("Frame", {
+    Size = UDim2.new(1, -6, 0, 40),
+    BackgroundColor3 = C.row,
+    BorderSizePixel = 0,
+    LayoutOrder = nextOrder(pgSave),
+}, pgSave)
+corner(nameRow, 10)
+local nameBox = make("TextBox", {
+    Size = UDim2.new(1, -100, 1, -10),
+    Position = UDim2.fromOffset(12, 5),
+    BackgroundColor3 = C.bg,
+    Text = "",
+    PlaceholderText = "Save name...",
+    Font = Enum.Font.Gotham,
+    TextSize = 13,
+    TextColor3 = C.text,
+    PlaceholderColor3 = C.dim,
+    ClearTextOnFocus = false,
+}, nameRow)
+corner(nameBox, 8)
+make("UIPadding", { PaddingLeft = UDim.new(0, 8) }, nameBox)
+
+local saveListFrame -- forward declared, refreshed below
+local function refreshSaveList()
+    for _, c in ipairs(saveListFrame:GetChildren()) do
+        if not c:IsA("UIListLayout") then c:Destroy() end
+    end
+    local saves = loadAllSaves()
+    local names = {}
+    for n in pairs(saves) do table.insert(names, n) end
+    table.sort(names)
+    for _, n in ipairs(names) do
+        local row = make("Frame", {
+            Size = UDim2.new(1, 0, 0, 36),
+            BackgroundColor3 = C.row,
+            BorderSizePixel = 0,
+        }, saveListFrame)
+        corner(row, 8)
+        make("TextLabel", {
+            Size = UDim2.new(1, -150, 1, 0),
+            Position = UDim2.fromOffset(10, 0),
+            BackgroundTransparency = 1,
+            Text = n,
+            Font = Enum.Font.GothamMedium,
+            TextSize = 13,
+            TextColor3 = C.text,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+        }, row)
+        local loadBtn = make("TextButton", {
+            Size = UDim2.fromOffset(60, 26),
+            Position = UDim2.new(1, -144, 0.5, -13),
+            BackgroundColor3 = C.accent,
+            Text = "Load",
+            Font = Enum.Font.GothamBold,
+            TextSize = 12,
+            TextColor3 = C.text,
+            AutoButtonColor = false,
+        }, row)
+        corner(loadBtn, 8)
+        addPressAnim(loadBtn)
+        table.insert(accentRefreshers, function() loadBtn.BackgroundColor3 = C.accent end)
+        loadBtn.MouseButton1Click:Connect(function()
+            applySaveData(saves[n])
+            setStatus("Loaded save: " .. n)
+        end)
+        local delBtn = make("TextButton", {
+            Size = UDim2.fromOffset(60, 26),
+            Position = UDim2.new(1, -72, 0.5, -13),
+            BackgroundColor3 = C.red,
+            Text = "Delete",
+            Font = Enum.Font.GothamBold,
+            TextSize = 12,
+            TextColor3 = C.text,
+            AutoButtonColor = false,
+        }, row)
+        corner(delBtn, 8)
+        addPressAnim(delBtn)
+        delBtn.MouseButton1Click:Connect(function()
+            local allSaves = loadAllSaves()
+            allSaves[n] = nil
+            writeAllSaves(allSaves)
+            setStatus("Deleted save: " .. n)
+            refreshSaveList()
+        end)
+    end
+end
+
+addButton(pgSave, "Save as new", function()
     if not hasFileSupport() then
         setStatus("File read/write is not available in this executor")
         return
     end
-    local ok, err = pcall(function()
-        writefile(SAVE_PATH, HttpService:JSONEncode(buildSaveData()))
-    end)
-    setStatus(ok and "Config saved" or ("Save failed: " .. tostring(err)))
+    local name = nameBox.Text
+    if name == "" then
+        setStatus("Enter a name first")
+        return
+    end
+    local saves = loadAllSaves()
+    saves[name] = buildSaveData()
+    writeAllSaves(saves)
+    nameBox.Text = ""
+    setStatus("Saved as: " .. name)
+    refreshSaveList()
 end)
 
-addButton(pgSave, "Load saved config", function()
-    if not hasFileSupport() then
-        setStatus("File read/write is not available in this executor")
-        return
-    end
-    if not isfile(SAVE_PATH) then
-        setStatus("No save file found")
-        return
-    end
-    local ok, result = pcall(function()
-        return HttpService:JSONDecode(readfile(SAVE_PATH))
-    end)
-    if not ok then
-        setStatus("Load failed: invalid file")
-        return
-    end
-    applySaveData(result)
-    setStatus("Config loaded")
-end)
+addSection(pgSave, "Saved configurations")
+saveListFrame = make("Frame", {
+    Size = UDim2.new(1, -6, 0, 0),
+    AutomaticSize = Enum.AutomaticSize.Y,
+    BackgroundTransparency = 1,
+    LayoutOrder = nextOrder(pgSave),
+}, pgSave)
+make("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, saveListFrame)
+refreshSaveList()
 
-addButton(pgSave, "Delete saved config", function()
-    if not hasFileSupport() then
-        setStatus("File read/write is not available in this executor")
-        return
-    end
-    if isfile(SAVE_PATH) then
-        pcall(delfile, SAVE_PATH)
-        setStatus("Save file deleted")
-    else
-        setStatus("No save file to delete")
-    end
-end)
-
--- Silent auto-load attempt at startup if a save file exists
+-- Silent auto-load of the last used config (separate from named saves)
 if hasFileSupport() then
     pcall(function()
-        if isfile(SAVE_PATH) then
-            local data = HttpService:JSONDecode(readfile(SAVE_PATH))
+        if isfile(CONFIG_PATH) then
+            local data = HttpService:JSONDecode(readfile(CONFIG_PATH))
             applySaveData(data)
         end
     end)
+end
+
+local function autoSaveLastConfig()
+    if hasFileSupport() then
+        pcall(function() writefile(CONFIG_PATH, HttpService:JSONEncode(buildSaveData())) end)
+    end
 end
 
 --------------------------------------------------------------------
@@ -1356,7 +1643,6 @@ local function setMenu(open)
 end
 
 track(UserInputService.InputBegan:Connect(function(input, gameProcessed)
-    -- Key capture mode
     if listening then
         if UserInputService:GetFocusedTextBox() then return end
         local l = listening
@@ -1374,7 +1660,7 @@ track(UserInputService.InputBegan:Connect(function(input, gameProcessed)
             or input.UserInputType == Enum.UserInputType.MouseButton3 then
             newBind = { kind = "Mouse", code = input.UserInputType }
         else
-            return -- left click cannot be bound
+            return
         end
         listening = nil
         binds[l.name] = clear and nil or newBind
@@ -1386,7 +1672,6 @@ track(UserInputService.InputBegan:Connect(function(input, gameProcessed)
         return
     end
 
-    -- Menu key
     if bindMatches(binds.menu, input) then
         setMenu(not menuOpen)
         return
@@ -1394,7 +1679,6 @@ track(UserInputService.InputBegan:Connect(function(input, gameProcessed)
 
     if gameProcessed then return end
 
-    -- Feature keys
     for name, b in pairs(binds) do
         if name ~= "menu" and name ~= "aimhold" and bindMatches(b, input) then
             if state[name] ~= nil then
@@ -1408,6 +1692,7 @@ track(UserInputService.InputBegan:Connect(function(input, gameProcessed)
 end))
 
 unload = function()
+    autoSaveLastConfig()
     listening = nil
     for name, v in pairs(state) do
         if v then setFeature(name, false) end
