@@ -16,11 +16,10 @@ pcall(function()
 end)
 
 local CONFIG = {
-    MenuKey = Enum.KeyCode.RightShift,
     WalkSpeed = 50,
     FlySpeed = 60,
     TpHeight = Vector3.new(0, 3, 0),
-    FlingDuration = 3,     -- secondes (fling sur joueur sélectionné)
+    AimMode = "Hold",      -- "Hold" = maintenir une touche, "Always" = toujours actif
     AimFov = 150,          -- rayon en pixels
     AimSmooth = 0.25,      -- 0.05 = très doux, 1 = instantané (non calibré)
     AimPart = "Head",      -- "Head" ou "HumanoidRootPart"
@@ -30,6 +29,12 @@ local CONFIG = {
     EspChams = true,
     EspInfo = true,
     EspTeamCheck = false,
+}
+
+-- Keybinds : { kind = "Key" | "Mouse", code = Enum }, nil = aucune touche
+local binds = {
+    menu = { kind = "Key", code = Enum.KeyCode.RightShift },
+    aimhold = { kind = "Mouse", code = Enum.UserInputType.MouseButton2 },
 }
 
 local C = {
@@ -83,82 +88,43 @@ local function corner(obj, r)
     return make("UICorner", { CornerRadius = UDim.new(0, r or 8) }, obj)
 end
 
-local state = { clicktp = false, fling = false, fly = false, speed = false,
+--------------------------------------------------------------------
+-- Keybinds : utilitaires
+--------------------------------------------------------------------
+local function bindText(b)
+    if not b then return "—" end
+    if b.kind == "Key" then return b.code.Name end
+    if b.code == Enum.UserInputType.MouseButton2 then return "Souris D" end
+    if b.code == Enum.UserInputType.MouseButton3 then return "Souris M" end
+    return b.code.Name
+end
+
+local function bindMatches(b, input)
+    if not b then return false end
+    if b.kind == "Key" then
+        return input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode == b.code
+    end
+    return input.UserInputType == b.code
+end
+
+local function bindIsDown(b)
+    if not b then return false end
+    if b.kind == "Key" then
+        return UserInputService:IsKeyDown(b.code) and not UserInputService:GetFocusedTextBox()
+    end
+    return UserInputService:IsMouseButtonPressed(b.code)
+end
+
+local state = { clicktp = false, fly = false, speed = false,
     esp = false, aim = false, antiafk = false }
 local actions = {}
 local refreshers = {}
+local bindRefreshers = {}
 local setStatus = function() end
 local fovFrame
 local espRoot
 local selectedPlayer
-
---------------------------------------------------------------------
--- Fling (désynchronisation de vitesse)
---------------------------------------------------------------------
-local flingId = 0
-local FLING_VEL = 1e4 -- non calibré
-
-local function stopFling()
-    flingId += 1
-    local r = getRoot()
-    if r then r.AssemblyLinearVelocity = Vector3.zero end
-end
-
--- target == nil : fling au toucher (reste actif). Sinon : va sur le joueur pendant `duration`.
-local function runFling(target, duration)
-    flingId += 1
-    local id = flingId
-    local startRoot = getRoot()
-    local origin = startRoot and startRoot.CFrame
-    local t0 = os.clock()
-
-    task.spawn(function()
-        while flingId == id do
-            RunService.Heartbeat:Wait()
-            if flingId ~= id then break end
-            local root = getRoot()
-            local pushVel
-
-            if target then
-                local tChar = target.Character
-                local tRoot = tChar and tChar:FindFirstChild("HumanoidRootPart")
-                local tHum = tChar and tChar:FindFirstChildOfClass("Humanoid")
-                if not root or not tRoot or target.Parent ~= Players
-                    or (tHum and tHum.Health <= 0)
-                    or os.clock() - t0 > (duration or 3) then
-                    break
-                end
-                local k = (os.clock() - t0) * 30
-                root.CFrame = tRoot.CFrame * CFrame.new(math.sin(k) * 1.5, 0, math.cos(k) * 1.5)
-                pushVel = Vector3.new(math.cos(k), 0.5, math.sin(k)) * FLING_VEL
-            end
-
-            if root then
-                local vel = root.AssemblyLinearVelocity
-                root.AssemblyLinearVelocity = pushVel or (vel * FLING_VEL + Vector3.new(0, FLING_VEL, 0))
-                RunService.RenderStepped:Wait()
-                if root.Parent then root.AssemblyLinearVelocity = vel end
-                RunService.Stepped:Wait()
-                if root.Parent then root.AssemblyLinearVelocity = vel + Vector3.new(0, 0.1, 0) end
-            end
-        end
-
-        if flingId == id then -- fin naturelle d'un fling ciblé
-            flingId += 1
-            local r = getRoot()
-            if r then
-                r.AssemblyLinearVelocity = Vector3.zero
-                r.AssemblyAngularVelocity = Vector3.zero
-                if target and origin then r.CFrame = origin end
-            end
-            if target then setStatus("Fling terminé") end
-        end
-    end)
-end
-
-actions.fling = function(on)
-    if on then runFling(nil, nil) else stopFling() end
-end
+local listening -- { name = ..., refresh = ... } pendant l'assignation d'une touche
 
 --------------------------------------------------------------------
 -- Fly
@@ -348,7 +314,7 @@ actions.esp = function(on)
 end
 
 --------------------------------------------------------------------
--- Aimlock (maintiens le clic droit)
+-- Aimlock (mode "Hold" : touche maintenue / mode "Always" : toujours actif)
 --------------------------------------------------------------------
 local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -400,8 +366,8 @@ actions.aim = function(on)
             fovFrame.Size = UDim2.fromOffset(CONFIG.AimFov * 2, CONFIG.AimFov * 2)
             fovFrame.Position = UDim2.fromOffset(m.X, m.Y)
         end
-        if not UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then return end
         if UserInputService:GetFocusedTextBox() then return end
+        if CONFIG.AimMode == "Hold" and not bindIsDown(binds.aimhold) then return end
         local part = getAimTarget(cam, m)
         if not part then return end
         local goal = CFrame.lookAt(cam.CFrame.Position, part.Position)
@@ -431,10 +397,6 @@ end
 --------------------------------------------------------------------
 local function setFeature(name, value)
     if state[name] == value then return end
-    if value then
-        if name == "fly" then setFeature("fling", false) end
-        if name == "fling" then setFeature("fly", false) end
-    end
     local ok = actions[name](value)
     if ok == false then value = false end
     state[name] = value
@@ -537,7 +499,7 @@ local statusLabel = make("TextLabel", {
     Size = UDim2.new(1, -24, 0, 22),
     Position = UDim2.new(0, 12, 1, -26),
     BackgroundTransparency = 1,
-    Text = CONFIG.MenuKey.Name .. " : cacher / afficher le menu",
+    Text = bindText(binds.menu) .. " : cacher / afficher le menu",
     Font = Enum.Font.Gotham,
     TextSize = 12,
     TextColor3 = C.dim,
@@ -669,7 +631,43 @@ local function addSection(page, text)
     }, page)
 end
 
-local function addSwitch(page, text, get, set)
+-- Bouton de keybind : clic, puis appuie sur une touche (Échap = effacer)
+local function makeBindButton(parent, name, position)
+    local b = make("TextButton", {
+        Size = UDim2.fromOffset(70, 22),
+        Position = position,
+        BackgroundColor3 = C.bg,
+        Text = "",
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        TextColor3 = C.dim,
+        AutoButtonColor = false,
+    }, parent)
+    corner(b, 6)
+    local function refresh()
+        if listening and listening.name == name then
+            b.Text = "..."
+            b.TextColor3 = C.accent
+        else
+            b.Text = bindText(binds[name])
+            b.TextColor3 = binds[name] and C.text or C.dim
+        end
+    end
+    bindRefreshers[name] = refresh
+    b.MouseEnter:Connect(function() tween(b, { BackgroundColor3 = C.rowHover }, 0.12) end)
+    b.MouseLeave:Connect(function() tween(b, { BackgroundColor3 = C.bg }, 0.12) end)
+    b.MouseButton1Click:Connect(function()
+        local old = listening
+        listening = { name = name, refresh = refresh }
+        if old then old.refresh() end
+        refresh()
+        setStatus("Appuie sur une touche (Échap = effacer)")
+    end)
+    refresh()
+    return b
+end
+
+local function addSwitch(page, text, get, set, bindName)
     local row = make("Frame", {
         Size = UDim2.new(1, -6, 0, 38),
         BackgroundColor3 = C.row,
@@ -678,7 +676,7 @@ local function addSwitch(page, text, get, set)
     }, page)
     corner(row, 8)
     make("TextLabel", {
-        Size = UDim2.new(1, -80, 1, 0),
+        Size = UDim2.new(1, bindName and -160 or -80, 1, 0),
         Position = UDim2.fromOffset(12, 0),
         BackgroundTransparency = 1,
         Text = text,
@@ -686,28 +684,32 @@ local function addSwitch(page, text, get, set)
         TextSize = 13,
         TextColor3 = C.text,
         TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
     }, row)
-    local track_ = make("TextButton", {
+    if bindName then
+        makeBindButton(row, bindName, UDim2.new(1, -134, 0.5, -11))
+    end
+    local trackBtn = make("TextButton", {
         Size = UDim2.fromOffset(44, 22),
         Position = UDim2.new(1, -56, 0.5, -11),
         BackgroundColor3 = C.off,
         Text = "",
         AutoButtonColor = false,
     }, row)
-    corner(track_, 11)
+    corner(trackBtn, 11)
     local knob = make("Frame", {
         Size = UDim2.fromOffset(18, 18),
         Position = UDim2.fromOffset(2, 2),
         BackgroundColor3 = C.text,
-    }, track_)
+    }, trackBtn)
     corner(knob, 9)
     local function refresh()
         local on = get()
-        tween(track_, { BackgroundColor3 = on and C.accent or C.off }, 0.18)
+        tween(trackBtn, { BackgroundColor3 = on and C.accent or C.off }, 0.18)
         tween(knob, { Position = on and UDim2.fromOffset(24, 2) or UDim2.fromOffset(2, 2) },
             0.18, Enum.EasingStyle.Back)
     end
-    track_.MouseButton1Click:Connect(function()
+    trackBtn.MouseButton1Click:Connect(function()
         set(not get())
         refresh()
     end)
@@ -718,28 +720,65 @@ end
 local function addFeature(page, text, name)
     refreshers[name] = addSwitch(page, text,
         function() return state[name] end,
-        function(v) setFeature(name, v) end)
+        function(v) setFeature(name, v) end,
+        name)
 end
 
 local function addOption(page, text, key)
     addSwitch(page, text, function() return CONFIG[key] end, function(v) CONFIG[key] = v end)
 end
 
-local function addButton(page, text, callback)
-    local btn = make("TextButton", {
+-- Ligne avec uniquement un bouton de keybind (pour une touche sans interrupteur)
+local function addBindRow(page, text, bindName)
+    local row = make("Frame", {
+        Size = UDim2.new(1, -6, 0, 38),
+        BackgroundColor3 = C.row,
+        BorderSizePixel = 0,
+        LayoutOrder = nextOrder(page),
+    }, page)
+    corner(row, 8)
+    make("TextLabel", {
+        Size = UDim2.new(1, -100, 1, 0),
+        Position = UDim2.fromOffset(12, 0),
+        BackgroundTransparency = 1,
+        Text = text,
+        Font = Enum.Font.GothamMedium,
+        TextSize = 13,
+        TextColor3 = C.text,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+    }, row)
+    makeBindButton(row, bindName, UDim2.new(1, -82, 0.5, -11))
+end
+
+local function addButton(page, text, callback, bindName)
+    local row = make("Frame", {
         Size = UDim2.new(1, -6, 0, 36),
+        BackgroundTransparency = 1,
+        LayoutOrder = nextOrder(page),
+    }, page)
+    local btn = make("TextButton", {
+        Size = bindName and UDim2.new(1, -84, 1, 0) or UDim2.fromScale(1, 1),
         BackgroundColor3 = C.row,
         Text = text,
         Font = Enum.Font.GothamBold,
         TextSize = 13,
         TextColor3 = C.text,
         AutoButtonColor = false,
-        LayoutOrder = nextOrder(page),
-    }, page)
+    }, row)
     corner(btn, 8)
     btn.MouseEnter:Connect(function() tween(btn, { BackgroundColor3 = C.accentDark }, 0.12) end)
     btn.MouseLeave:Connect(function() tween(btn, { BackgroundColor3 = C.row }, 0.12) end)
     btn.MouseButton1Click:Connect(callback)
+    if bindName then
+        local holder = make("Frame", {
+            Size = UDim2.fromOffset(78, 36),
+            Position = UDim2.new(1, -78, 0, 0),
+            BackgroundColor3 = C.row,
+        }, row)
+        corner(holder, 8)
+        makeBindButton(holder, bindName, UDim2.fromOffset(4, 7))
+    end
     return btn
 end
 
@@ -834,6 +873,8 @@ local function addSlider(page, text, key, min, max, step)
     render()
 end
 
+local unload -- défini plus bas
+
 -- Onglet Mouvement
 local pgMove = addTab("Mouvement")
 addSection(pgMove, "Déplacement")
@@ -845,8 +886,17 @@ addSlider(pgMove, "Valeur du WalkSpeed", "WalkSpeed", 16, 200, 1)
 
 -- Onglet Combat
 local pgCombat = addTab("Combat")
-addSection(pgCombat, "Aimlock (maintiens le clic droit)")
+addSection(pgCombat, "Aimlock")
 addFeature(pgCombat, "Aimlock", "aim")
+local modeBtn
+modeBtn = addButton(pgCombat, "Mode : maintenir la touche", function()
+    CONFIG.AimMode = CONFIG.AimMode == "Hold" and "Always" or "Hold"
+    modeBtn.Text = CONFIG.AimMode == "Hold" and "Mode : maintenir la touche" or "Mode : toujours actif"
+    setStatus(CONFIG.AimMode == "Hold"
+        and "Aimlock : actif tant que la touche de maintien est enfoncée"
+        or "Aimlock : actif en permanence")
+end)
+addBindRow(pgCombat, "Touche de maintien (mode maintenir)", "aimhold")
 addSlider(pgCombat, "Rayon du FOV (px)", "AimFov", 20, 500, 5)
 addSlider(pgCombat, "Lissage (1 = instantané)", "AimSmooth", 0.05, 1, 0.05)
 local partBtn
@@ -857,9 +907,6 @@ end)
 addOption(pgCombat, "Ignorer mon équipe", "AimTeamCheck")
 addOption(pgCombat, "Ignorer les cibles derrière un mur", "AimWallCheck")
 addOption(pgCombat, "Afficher le cercle FOV", "AimShowFov")
-addSection(pgCombat, "Fling")
-addFeature(pgCombat, "Fling au toucher", "fling")
-addSlider(pgCombat, "Durée du fling ciblé (s)", "FlingDuration", 1, 8, 0.5)
 
 -- Onglet Visuel
 local pgVisual = addTab("Visuel")
@@ -883,17 +930,7 @@ local selLabel = make("TextLabel", {
     TextTruncate = Enum.TextTruncate.AtEnd,
     LayoutOrder = nextOrder(pgPlayers),
 }, pgPlayers)
-addButton(pgPlayers, "TP vers le joueur sélectionné", teleportToSelected)
-addButton(pgPlayers, "Fling le joueur sélectionné", function()
-    if not selectedPlayer or selectedPlayer.Parent ~= Players then
-        setStatus("Aucun joueur sélectionné")
-        return
-    end
-    setFeature("fling", false)
-    setFeature("fly", false)
-    runFling(selectedPlayer, CONFIG.FlingDuration)
-    setStatus("Fling sur " .. selectedPlayer.Name)
-end)
+addButton(pgPlayers, "TP vers le joueur sélectionné", teleportToSelected, "tpplayer")
 addSection(pgPlayers, "Liste des joueurs")
 local listFrame = make("Frame", {
     Size = UDim2.new(1, -6, 0, 0),
@@ -942,7 +979,8 @@ refreshPlayers()
 local pgMisc = addTab("Divers")
 addSection(pgMisc, "Utilitaires")
 addFeature(pgMisc, "Anti-AFK", "antiafk")
-addButton(pgMisc, "Décharger le script", function() end) -- branché plus bas
+addBindRow(pgMisc, "Touche du menu (cacher / afficher)", "menu")
+addButton(pgMisc, "Décharger le script", function() unload() end)
 
 -- Respawn : le fly est lié à l'ancien personnage
 track(player.CharacterAdded:Connect(function()
@@ -964,13 +1002,62 @@ local function setMenu(open)
     end
 end
 
-track(UserInputService.InputBegan:Connect(function(input)
-    if input.KeyCode == CONFIG.MenuKey then setMenu(not menuOpen) end
+-- Gestion centrale des keybinds
+track(UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    -- Mode assignation d'une touche
+    if listening then
+        if UserInputService:GetFocusedTextBox() then return end
+        local l = listening
+        local newBind
+        local clear = false
+        if input.UserInputType == Enum.UserInputType.Keyboard then
+            if input.KeyCode == Enum.KeyCode.Escape then
+                clear = true
+            elseif input.KeyCode ~= Enum.KeyCode.Unknown then
+                newBind = { kind = "Key", code = input.KeyCode }
+            else
+                return
+            end
+        elseif input.UserInputType == Enum.UserInputType.MouseButton2
+            or input.UserInputType == Enum.UserInputType.MouseButton3 then
+            newBind = { kind = "Mouse", code = input.UserInputType }
+        else
+            return -- le clic gauche ne peut pas être assigné
+        end
+        listening = nil
+        binds[l.name] = clear and nil or newBind
+        l.refresh()
+        setStatus(clear and "Touche effacée" or ("Touche assignée : " .. bindText(binds[l.name])))
+        if l.name == "menu" and not clear then
+            statusLabel.Text = bindText(binds.menu) .. " : cacher / afficher le menu"
+        end
+        return
+    end
+
+    -- Touche du menu
+    if bindMatches(binds.menu, input) then
+        setMenu(not menuOpen)
+        return
+    end
+
+    if gameProcessed then return end
+
+    -- Touches des fonctionnalités
+    for name, b in pairs(binds) do
+        if name ~= "menu" and name ~= "aimhold" and bindMatches(b, input) then
+            if state[name] ~= nil then
+                setFeature(name, not state[name])
+                setStatus((state[name] and "Activé : " or "Désactivé : ") .. name)
+            elseif name == "tpplayer" then
+                teleportToSelected()
+            end
+        end
+    end
 end))
 
 -- Déchargement
-local function unload()
-    stopFling()
+unload = function()
+    listening = nil
     for name, v in pairs(state) do
         if v then setFeature(name, false) end
     end
@@ -981,16 +1068,11 @@ local function unload()
     pcall(function() getgenv().HE_Unload = nil end)
 end
 
-closeBtn.MouseButton1Click:Connect(unload)
-for _, child in ipairs(pgMisc:GetChildren()) do
-    if child:IsA("TextButton") and child.Text == "Décharger le script" then
-        child.MouseButton1Click:Connect(unload)
-    end
-end
+closeBtn.MouseButton1Click:Connect(function() unload() end)
 pcall(function() getgenv().HE_Unload = unload end)
 
 -- Démarrage
 selectTab("Mouvement")
 setFeature("antiafk", true)
 tween(main, { GroupTransparency = 0, Position = BASE_POS }, 0.45, Enum.EasingStyle.Quint)
-setStatus("Chargé  |  " .. CONFIG.MenuKey.Name .. " : cacher / afficher")
+setStatus("Chargé  |  " .. bindText(binds.menu) .. " : cacher / afficher")
