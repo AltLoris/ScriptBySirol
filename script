@@ -15,11 +15,13 @@ local SESSION_START = os.clock()
 -- Unload previous instance if the script is re-run
 pcall(function()
     local g = getgenv()
-    if g.HE_Unload then g.HE_Unload() end
+    if g.US_Unload then g.US_Unload() end
 end)
 
-local CONFIG_PATH = "HackingEverything_Config.json"
-local SAVES_PATH = "HackingEverything_Saves.json"
+local CONFIG_PATH = "UniversalScript_Config.json"
+local SAVES_PATH = "UniversalScript_Saves.json"
+
+local MAIN_W, MAIN_H = 580, 440 -- base window size at 100% UI scale
 
 local DEFAULT_CONFIG = {
     WalkSpeed = 50,
@@ -35,8 +37,7 @@ local DEFAULT_CONFIG = {
     EspChams = true,
     EspInfo = true,
     EspTeamCheck = false,
-    WindowW = 580,
-    WindowH = 440,
+    UIScale = 100,   -- percent, 50 to 200
     PanelOpacity = 0,
     AnimSpeed = 1,
 }
@@ -460,13 +461,13 @@ end
 local aimBound = false
 actions.aim = function(on)
     if aimBound then
-        RunService:UnbindFromRenderStep("HE_Aim")
+        RunService:UnbindFromRenderStep("US_Aim")
         aimBound = false
     end
     if fovFrame then fovFrame.Visible = false end
     if not on then return end
     aimBound = true
-    RunService:BindToRenderStep("HE_Aim", Enum.RenderPriority.Camera.Value + 1, function(dt)
+    RunService:BindToRenderStep("US_Aim", Enum.RenderPriority.Camera.Value + 1, function(dt)
         local cam = Workspace.CurrentCamera
         if not cam then return end
         local m = UserInputService:GetMouseLocation()
@@ -563,7 +564,7 @@ end
 -- UI
 --------------------------------------------------------------------
 local gui = Instance.new("ScreenGui")
-gui.Name = "HE_Menu"
+gui.Name = "US_Menu"
 gui.ResetOnSpawn = false
 gui.IgnoreGuiInset = true
 gui.DisplayOrder = 100
@@ -583,7 +584,7 @@ end
 if not container then gui.Parent = player:WaitForChild("PlayerGui") end
 
 espRoot = Instance.new("Folder")
-espRoot.Name = "HE_ESP"
+espRoot.Name = "US_ESP"
 espRoot.Parent = container or Workspace.CurrentCamera
 
 fovFrame = make("Frame", {
@@ -596,16 +597,20 @@ corner(fovFrame, 1000)
 local fovStroke = make("UIStroke", { Color = C.accent, Thickness = 1.5 }, fovFrame)
 table.insert(accentRefreshers, function() fovStroke.Color = C.accent end)
 
-local BASE_POS = UDim2.new(0.5, -CONFIG.WindowW / 2, 0.5, -CONFIG.WindowH / 2)
+local BASE_POS = UDim2.new(0.5, -MAIN_W / 2, 0.5, -MAIN_H / 2)
 local main = make("CanvasGroup", {
-    Size = UDim2.fromOffset(CONFIG.WindowW, CONFIG.WindowH),
-    Position = BASE_POS + UDim2.fromOffset(0, 24),
+    Size = UDim2.fromOffset(MAIN_W, MAIN_H),
+    Position = BASE_POS,
     BackgroundColor3 = C.bg,
     BackgroundTransparency = CONFIG.PanelOpacity,
     BorderSizePixel = 0,
     GroupTransparency = 1,
+    Visible = false,
 }, gui)
 corner(main, 16)
+
+-- UIScale scales the whole window: size, fonts, icons, everything inside it
+local mainScale = make("UIScale", { Scale = CONFIG.UIScale / 100 }, main)
 
 local stroke = make("UIStroke", { Thickness = 2, Color = Color3.new(1, 1, 1) }, main)
 local grad = make("UIGradient", {
@@ -644,7 +649,7 @@ local moonIcon = make("TextLabel", {
     Size = UDim2.fromOffset(26, 26),
     Position = UDim2.fromOffset(14, 11),
     BackgroundColor3 = C.accent,
-    Text = "H",
+    Text = "U",
     Font = Enum.Font.GothamBlack,
     TextSize = 14,
     TextColor3 = C.text,
@@ -656,7 +661,7 @@ make("TextLabel", {
     Size = UDim2.new(1, -120, 1, 0),
     Position = UDim2.fromOffset(50, 0),
     BackgroundTransparency = 1,
-    Text = "HACKING EVERYTHING",
+    Text = "UNIVERSAL SCRIPT",
     Font = Enum.Font.GothamBlack,
     TextSize = 15,
     TextColor3 = C.text,
@@ -675,19 +680,20 @@ track(RunService.Heartbeat:Connect(function()
     glowDot.BackgroundTransparency = 1 - a
 end))
 
+-- Close button now MINIMIZES the menu instead of unloading the script
 local closeBtn = make("TextButton", {
     Size = UDim2.fromOffset(28, 28),
     Position = UDim2.new(1, -40, 0, 10),
     BackgroundColor3 = C.off,
-    Text = "X",
+    Text = "—",
     Font = Enum.Font.GothamBold,
-    TextSize = 13,
+    TextSize = 16,
     TextColor3 = C.text,
     AutoButtonColor = false,
 }, titleBar)
 corner(closeBtn, 8)
 addPressAnim(closeBtn)
-closeBtn.MouseEnter:Connect(function() tween(closeBtn, { BackgroundColor3 = C.red }, 0.12) end)
+closeBtn.MouseEnter:Connect(function() tween(closeBtn, { BackgroundColor3 = C.accentDark }, 0.12) end)
 closeBtn.MouseLeave:Connect(function() tween(closeBtn, { BackgroundColor3 = C.off }, 0.12) end)
 
 local statusLabel = make("TextLabel", {
@@ -775,7 +781,7 @@ local function selectTab(name)
     end
 end
 
--- Tab icons: emoji glyph shown before the tab name (see reply for why emoji, not image assets)
+-- Tab icons: emoji glyph shown before the tab name
 local TAB_ICONS = {
     Movement = "walk",
     Combat = "sword",
@@ -849,7 +855,7 @@ local function addSection(page, text)
     }, page)
 end
 
--- Card wrapper with a colored accent strip on the left, like the reference screenshot's panels
+-- Card wrapper with a colored accent strip on the left
 local function addCard(page, height)
     local card = make("Frame", {
         Size = UDim2.new(1, -6, 0, height),
@@ -1246,7 +1252,7 @@ addBindRow(pgMisc, "Menu key (show / hide)", "menu")
 addButton(pgMisc, "Unload script", function() unload() end)
 
 --------------------------------------------------------------------
--- Account tab (inspired by the reference screenshot)
+-- Account tab (profile only, no account age / current game / player count)
 --------------------------------------------------------------------
 local pgAccount = addTab("Account")
 local profileCard = addCard(pgAccount, 92)
@@ -1281,7 +1287,7 @@ make("TextLabel", {
     Size = UDim2.new(1, -96, 0, 20),
     Position = UDim2.fromOffset(92, 42),
     BackgroundTransparency = 1,
-    Text = player.DisplayName .. " - Hacking Everything",
+    Text = player.DisplayName .. " - Universal Script",
     Font = Enum.Font.Gotham,
     TextSize = 13,
     TextColor3 = C.dim,
@@ -1299,29 +1305,12 @@ make("TextLabel", {
 }, profileCard)
 
 addSection(pgAccount, "Session")
-local infoCard = addCard(pgAccount, 150)
-local function infoLine(text, order, y)
-    make("TextLabel", {
-        Size = UDim2.new(1, -24, 0, 22),
-        Position = UDim2.fromOffset(16, y),
-        BackgroundTransparency = 1,
-        Text = text,
-        Font = Enum.Font.GothamMedium,
-        TextSize = 13,
-        TextColor3 = C.text,
-        TextXAlignment = Enum.TextXAlignment.Left,
-    }, infoCard)
-end
-local accAgeOk, accAge = pcall(function() return player.AccountAge end)
-infoLine("Account age: " .. (accAgeOk and (tostring(accAge) .. " days") or "unknown"), 1, 12)
-infoLine("Current game: " .. game.Name, 2, 38)
-infoLine("Players in server: " .. tostring(#Players:GetPlayers()), 3, 64)
-
+local infoCard = addCard(pgAccount, 56)
 local sessionLabel = make("TextLabel", {
     Size = UDim2.new(1, -24, 0, 22),
-    Position = UDim2.fromOffset(16, 90),
+    Position = UDim2.fromOffset(16, 16),
     BackgroundTransparency = 1,
-    Text = "Script running for: 0s",
+    Text = "Script running for: 00:00:00",
     Font = Enum.Font.GothamBold,
     TextSize = 13,
     TextColor3 = C.accent,
@@ -1336,15 +1325,12 @@ track(RunService.Heartbeat:Connect(function()
 end))
 
 --------------------------------------------------------------------
--- Settings tab (window + colors + animations + reset)
+-- Settings tab (UI scale + colors + animations + reset)
 --------------------------------------------------------------------
 local pgSettings = addTab("Settings")
-addSection(pgSettings, "Window")
-addSlider(pgSettings, "Window width", "WindowW", 400, 900, 10, function(v)
-    tween(main, { Size = UDim2.fromOffset(v, CONFIG.WindowH) }, 0.15)
-end)
-addSlider(pgSettings, "Window height", "WindowH", 300, 700, 10, function(v)
-    tween(main, { Size = UDim2.fromOffset(CONFIG.WindowW, v) }, 0.15)
+addSection(pgSettings, "Interface")
+addSlider(pgSettings, "UI scale (%)", "UIScale", 50, 200, 5, function(v)
+    tween(mainScale, { Scale = v / 100 }, 0.15)
 end)
 addSlider(pgSettings, "Panel opacity", "PanelOpacity", 0, 0.6, 0.05, function(v)
     tween(main, { BackgroundTransparency = v }, 0.15)
@@ -1389,16 +1375,16 @@ addButton(pgSettings, "Reset everything to default", function()
     binds = {}
     for k, v in pairs(DEFAULT_BINDS) do binds[k] = v end
     applyAccent(DEFAULT_ACCENT)
+    mainScale.Scale = CONFIG.UIScale / 100
+    main.BackgroundTransparency = CONFIG.PanelOpacity
     for _, refresh in pairs(refreshers) do refresh() end
     for _, render in pairs(sliderRefreshers) do render() end
     for _, refresh in pairs(bindRefreshers) do refresh() end
-    tween(main, { Size = UDim2.fromOffset(CONFIG.WindowW, CONFIG.WindowH),
-        BackgroundTransparency = CONFIG.PanelOpacity }, 0.2)
     statusLabel.Text = bindText(binds.menu) .. " : show / hide the menu"
     setStatus("Everything reset to default (save files untouched)")
 end)
 addButton(pgSettings, "Reset window position", function()
-    tween(main, { Position = UDim2.new(0.5, -CONFIG.WindowW / 2, 0.5, -CONFIG.WindowH / 2) }, 0.2)
+    tween(main, { Position = UDim2.new(0.5, -MAIN_W / 2, 0.5, -MAIN_H / 2) }, 0.2)
 end)
 
 --------------------------------------------------------------------
@@ -1424,8 +1410,7 @@ local function buildSaveData()
             EspChams = CONFIG.EspChams,
             EspInfo = CONFIG.EspInfo,
             EspTeamCheck = CONFIG.EspTeamCheck,
-            WindowW = CONFIG.WindowW,
-            WindowH = CONFIG.WindowH,
+            UIScale = CONFIG.UIScale,
             PanelOpacity = CONFIG.PanelOpacity,
             AnimSpeed = CONFIG.AnimSpeed,
             AccentColor = { C.accent.R, C.accent.G, C.accent.B },
@@ -1481,8 +1466,8 @@ local function applySaveData(data)
         end
     end
     for _, render in pairs(sliderRefreshers) do render() end
-    tween(main, { Size = UDim2.fromOffset(CONFIG.WindowW, CONFIG.WindowH),
-        BackgroundTransparency = CONFIG.PanelOpacity }, 0.2)
+    mainScale.Scale = CONFIG.UIScale / 100
+    main.BackgroundTransparency = CONFIG.PanelOpacity
 end
 
 local function loadAllSaves()
@@ -1648,7 +1633,7 @@ track(player.CharacterAdded:Connect(function()
     if state.fly then setFeature("fly", false) end
 end))
 
-local menuOpen = true
+local menuOpen = false -- starts minimized
 local function setMenu(open)
     menuOpen = open
     if open then
@@ -1661,6 +1646,9 @@ local function setMenu(open)
         end)
     end
 end
+
+-- Close button now minimizes instead of unloading
+closeBtn.MouseButton1Click:Connect(function() setMenu(false) end)
 
 track(UserInputService.InputBegan:Connect(function(input, gameProcessed)
     if listening then
@@ -1721,15 +1709,45 @@ unload = function()
     table.clear(connections)
     if espRoot then espRoot:Destroy() end
     gui:Destroy()
-    pcall(function() getgenv().HE_Unload = nil end)
+    pcall(function() getgenv().US_Unload = nil end)
 end
 
-closeBtn.MouseButton1Click:Connect(function() unload() end)
-pcall(function() getgenv().HE_Unload = unload end)
+pcall(function() getgenv().US_Unload = unload end)
 
--- Startup
+-- Startup: menu stays hidden, a toast tells the player how to open it
 selectTab("Movement")
 setFeature("antiafk", true)
-tween(main, { GroupTransparency = 0, Position = UDim2.new(0.5, -CONFIG.WindowW / 2, 0.5, -CONFIG.WindowH / 2) },
-    0.45, Enum.EasingStyle.Quint)
-setStatus("Loaded  |  " .. bindText(binds.menu) .. " : show / hide")
+
+local toast = make("Frame", {
+    Size = UDim2.fromOffset(360, 44),
+    Position = UDim2.new(0.5, -180, 0, 30),
+    BackgroundColor3 = C.bg,
+    BorderSizePixel = 0,
+}, gui)
+corner(toast, 10)
+local toastStroke = make("UIStroke", { Color = C.accent, Thickness = 1.5 }, toast)
+make("TextLabel", {
+    Size = UDim2.fromScale(1, 1),
+    BackgroundTransparency = 1,
+    Text = "Press " .. bindText(binds.menu) .. " to show menu",
+    Font = Enum.Font.GothamBold,
+    TextSize = 14,
+    TextColor3 = C.text,
+}, toast)
+
+task.delay(5, function()
+    if toast and toast.Parent then
+        local t1 = TweenService:Create(toast, TweenInfo.new(0.4), { BackgroundTransparency = 1 })
+        local t2 = TweenService:Create(toastStroke, TweenInfo.new(0.4), { Transparency = 1 })
+        t1:Play()
+        t2:Play()
+        for _, child in ipairs(toast:GetChildren()) do
+            if child:IsA("TextLabel") then
+                TweenService:Create(child, TweenInfo.new(0.4), { TextTransparency = 1 }):Play()
+            end
+        end
+        t1.Completed:Connect(function()
+            if toast then toast:Destroy() end
+        end)
+    end
+end)
