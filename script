@@ -393,6 +393,36 @@ actions.antiafk = function(on)
 end
 
 --------------------------------------------------------------------
+-- Noclip
+--------------------------------------------------------------------
+local noclipConn
+local noclipOrig = {} -- parts dont j'ai coupé la collision
+
+actions.noclip = function(on)
+    if noclipConn then
+        noclipConn:Disconnect()
+        noclipConn = nil
+    end
+    if on then
+        noclipConn = RunService.Stepped:Connect(function()
+            local char = getChar()
+            if not char then return end
+            for _, part in ipairs(char:GetDescendants()) do
+                if part:IsA("BasePart") and part.CanCollide then
+                    noclipOrig[part] = true
+                    part.CanCollide = false
+                end
+            end
+        end)
+    else
+        for part in pairs(noclipOrig) do
+            if part.Parent then part.CanCollide = true end
+        end
+        table.clear(noclipOrig)
+    end
+end
+
+--------------------------------------------------------------------
 -- Gestion des fonctionnalités
 --------------------------------------------------------------------
 local function setFeature(name, value)
