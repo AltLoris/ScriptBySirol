@@ -189,6 +189,36 @@ actions.speed = function(on)
 end
 
 --------------------------------------------------------------------
+-- Noclip
+--------------------------------------------------------------------
+local noclipConn
+local noclipOrig = {} -- pièces dont j'ai coupé la collision
+
+actions.noclip = function(on)
+    if noclipConn then
+        noclipConn:Disconnect()
+        noclipConn = nil
+    end
+    if on then
+        noclipConn = RunService.Stepped:Connect(function()
+            local char = getChar()
+            if not char then return end
+            for _, part in ipairs(char:GetDescendants()) do
+                if part:IsA("BasePart") and part.CanCollide then
+                    noclipOrig[part] = true
+                    part.CanCollide = false
+                end
+            end
+        end)
+    else
+        for part in pairs(noclipOrig) do
+            if part.Parent then part.CanCollide = true end
+        end
+        table.clear(noclipOrig)
+    end
+end
+
+--------------------------------------------------------------------
 -- TP au clic (Ctrl + clic gauche)
 --------------------------------------------------------------------
 actions.clicktp = function() end
@@ -389,36 +419,6 @@ actions.antiafk = function(on)
                 VirtualUser:ClickButton2(Vector2.new())
             end)
         end)
-    end
-end
-
---------------------------------------------------------------------
--- Noclip
---------------------------------------------------------------------
-local noclipConn
-local noclipOrig = {} -- parts dont j'ai coupé la collision
-
-actions.noclip = function(on)
-    if noclipConn then
-        noclipConn:Disconnect()
-        noclipConn = nil
-    end
-    if on then
-        noclipConn = RunService.Stepped:Connect(function()
-            local char = getChar()
-            if not char then return end
-            for _, part in ipairs(char:GetDescendants()) do
-                if part:IsA("BasePart") and part.CanCollide then
-                    noclipOrig[part] = true
-                    part.CanCollide = false
-                end
-            end
-        end)
-    else
-        for part in pairs(noclipOrig) do
-            if part.Parent then part.CanCollide = true end
-        end
-        table.clear(noclipOrig)
     end
 end
 
@@ -912,8 +912,8 @@ addFeature(pgMove, "TP au clic (Ctrl + clic gauche)", "clicktp")
 addFeature(pgMove, "Fly (WASD / Espace / Shift)", "fly")
 addSlider(pgMove, "Vitesse du fly", "FlySpeed", 10, 200, 1)
 addFeature(pgMove, "WalkSpeed", "speed")
-addFeature(pgMove, "Noclip", "noclip")
 addSlider(pgMove, "Valeur du WalkSpeed", "WalkSpeed", 16, 200, 1)
+addFeature(pgMove, "Noclip", "noclip")
 
 -- Onglet Combat
 local pgCombat = addTab("Combat")
@@ -1013,8 +1013,9 @@ addFeature(pgMisc, "Anti-AFK", "antiafk")
 addBindRow(pgMisc, "Touche du menu (cacher / afficher)", "menu")
 addButton(pgMisc, "Décharger le script", function() unload() end)
 
--- Respawn : le fly est lié à l'ancien personnage
+-- Respawn : le fly est lié à l'ancien personnage, le noclip repart de zéro
 track(player.CharacterAdded:Connect(function()
+    table.clear(noclipOrig)
     if state.fly then setFeature("fly", false) end
 end))
 
